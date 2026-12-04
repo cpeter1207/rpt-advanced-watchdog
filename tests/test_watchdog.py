@@ -23,10 +23,13 @@ NGINX = "nginx.service"
 PROFILE = "64dcf146-4002-43b6-93f9-c854ad3fc177"
 
 
-def unit(active="active", enabled="enabled", started=10, result="success"):
+def unit(
+    active="active", enabled="enabled", started=10, result="success", exit_status=1
+):
     return (
         f"LoadState=loaded\nActiveState={active}\nUnitFileState={enabled}\n"
         f"ExecMainStartTimestampMonotonic={started}\nResult={result}\n"
+        f"ExecMainCode=1\nExecMainStatus={exit_status}\n"
     )
 
 
@@ -35,6 +38,7 @@ class Fixture:
         self.now = 600
         self.units = {CONTROLLER: unit(), NGINX: unit()}
         self.commands = []
+        self.command_timeouts = {}
         self.responses = {}
         self.spaces = {"/var": Capacity(1, 100, 100)}
         self.receipt = False
@@ -47,9 +51,10 @@ class Fixture:
         }
         self.state = {}
 
-    def command(self, argv):
+    def command(self, argv, *, timeout=20):
         argv = tuple(argv)
         self.commands.append(argv)
+        self.command_timeouts[argv] = timeout
         if argv not in self.responses and argv[:2] == ("/usr/bin/systemctl", "show"):
             return subprocess.CompletedProcess(argv, 0, self.units[argv[-1]])
         response = self.responses.get(argv, (0, ""))
@@ -190,6 +195,9 @@ class WatchdogTests(unittest.TestCase):
             0,
             "enabled:enabled\n",
         )
+        f.responses[
+            ("/usr/bin/nmcli", "-g", "GENERAL.AUTOCONNECT", "device", "show", "wlan0")
+        ] = (0, "yes\n")
         f.responses[
             (
                 "/usr/bin/nmcli",
@@ -334,6 +342,17 @@ class WatchdogTests(unittest.TestCase):
                 f.check()
                 self.assertEqual(len(f.actions(watchdog.SYSTEMCTL, "reboot")), wanted)
 
+    def test_systemd_setup_failure_cannot_authorize_disk_reboot(self):
+        f = Fixture()
+        f.settings["disk"] = {"minimum_free_bytes": 50, "minimum_free_inodes": 20}
+        f.state = {"controller_start": 10, "disk_cleanup": True}
+        f.units[CONTROLLER] = unit(
+            "failed", started=20, result="exit-code", exit_status=203
+        )
+        f.check()
+        self.assertFalse(f.receipt)
+        self.assertEqual(f.actions(watchdog.SYSTEMCTL, "reboot"), [])
+
     def test_wireless_discovery_remembers_only_the_interface_active_profile(self):
         f = Fixture()
         f.settings["wifi"] = {"recover": True, "cycle": True}
@@ -348,6 +367,14 @@ class WatchdogTests(unittest.TestCase):
             "--active",
         )
         radio = (watchdog.NMCLI, "-t", "-f", "WIFI-HW,WIFI", "radio")
+        device_autoconnect = (
+            watchdog.NMCLI,
+            "-g",
+            "GENERAL.AUTOCONNECT",
+            "device",
+            "show",
+            "wlan0",
+        )
         profile_status = (
             watchdog.NMCLI,
             "-g",
@@ -370,19 +397,36 @@ class WatchdogTests(unittest.TestCase):
         f.check()
         self.assertNotIn(profile_status, f.commands)
         f.responses[radio] = (0, "enabled:enabled\n")
+        f.responses[device_autoconnect] = (0, "yes\n")
         f.responses[profile_status] = (0, "802-11-wireless\nwlan0\nno\n")
         f.check()
-        self.assertNotIn(
-            (watchdog.NMCLI, "--wait", "12", "device", "disconnect", "wlan0"),
-            f.commands,
-        )
+        self.assertFalse(f.actions("/usr/sbin/ip", "link"))
         f.responses[profile_status] = (0, "802-11-wireless\n--\nyes\n")
+        f.responses[device_autoconnect] = (0, "no\n")
+        f.check()
+        self.assertFalse(f.actions(watchdog.NMCLI, "--wait"))
+        f.responses[device_autoconnect] = (0, "yes\n")
         f.check()
         self.assertEqual(
-            [item[3:] for item in f.commands if item[:2] == (watchdog.NMCLI, "--wait")],
             [
-                ("device", "disconnect", "wlan0"),
-                ("connection", "up", "uuid", PROFILE, "ifname", "wlan0"),
+                item
+                for item in f.commands
+                if item[:2] in (("/usr/sbin/ip", "link"), (watchdog.NMCLI, "--wait"))
+            ],
+            [
+                ("/usr/sbin/ip", "link", "set", "dev", "wlan0", "down"),
+                ("/usr/sbin/ip", "link", "set", "dev", "wlan0", "up"),
+                (
+                    watchdog.NMCLI,
+                    "--wait",
+                    "12",
+                    "connection",
+                    "up",
+                    "uuid",
+                    PROFILE,
+                    "ifname",
+                    "wlan0",
+                ),
             ],
         )
 
@@ -444,6 +488,7 @@ class WatchdogTests(unittest.TestCase):
                 f.responses[verify] = (int(phase == "verify"), "")
                 f.responses[("/usr/sbin/nginx", "-t")] = (int(phase == "validate"), "")
                 f.check()
+                self.assertEqual(f.command_timeouts[("/renew-console",)], 180)
                 self.assertIn(verify, f.commands)
                 self.assertEqual(
                     f.actions(watchdog.SYSTEMCTL, "reload"),
@@ -641,7 +686,11 @@ class SystemBoundaryTests(unittest.TestCase):
             {
                 "controller": CONTROLLER,
                 "services": [
-                    {"unit": CONTROLLER, "health_command": ["/probe"]},
+                    {
+                        "unit": CONTROLLER,
+                        "health_command": ["/probe"],
+                        "restart_unhealthy": True,
+                    },
                     {"unit": NGINX},
                 ],
                 "disk": {"reboot_guard": ["/probe"]},
@@ -691,6 +740,56 @@ class SystemBoundaryTests(unittest.TestCase):
         ):
             runpy.run_path(watchdog.__file__, run_name="__main__")
         self.assertEqual(status.exception.code, 0)
+
+    def test_interrupted_renewal_reloads_a_published_certificate_on_a_later_pass(self):
+        f = Fixture()
+        settings = {
+            "certificates": [
+                {
+                    "name": "console",
+                    "path": "/test/console.pem",
+                    "renew_command": ["/renew"],
+                    "reload_unit": NGINX,
+                }
+            ]
+        }
+        inspect = (
+            watchdog.OPENSSL,
+            "x509",
+            "-in",
+            "/test/console.pem",
+            "-noout",
+            "-checkend",
+            "2592000",
+        )
+        f.responses[inspect] = (1, "Certificate will expire")
+        real_command = f.command
+
+        def interrupt_after_publish(argv, **options):
+            result = real_command(argv, **options)
+            if argv == ["/renew"]:
+                f.responses[inspect] = (0, "Certificate will not expire")
+                raise KeyboardInterrupt
+            return result
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(watchdog, "RUN_DIR", Path(directory)),
+            patch.object(watchdog, "checked_json", return_value=settings),
+            patch.object(watchdog, "Host", return_value=f),
+            patch.object(watchdog.time, "monotonic", side_effect=[600, 900]),
+            patch.object(f, "command", side_effect=interrupt_after_publish),
+            patch.object(sys, "argv", ["watchdog.py"]),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                watchdog.main()
+            self.assertTrue((Path(directory) / "state.json").exists())
+            self.assertEqual(watchdog.main(), 0)
+        self.assertEqual(f.commands.count(("/renew",)), 1)
+        self.assertEqual(
+            f.actions(watchdog.SYSTEMCTL, "reload"),
+            [(watchdog.SYSTEMCTL, "reload", NGINX)],
+        )
 
 
 if __name__ == "__main__":

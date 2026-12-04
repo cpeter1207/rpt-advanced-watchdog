@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 SYSTEMCTL = "/usr/bin/systemctl"
 NMCLI = "/usr/bin/nmcli"
+IP = "/usr/sbin/ip"
 JOURNALCTL = "/usr/bin/journalctl"
 APT_GET = "/usr/bin/apt-get"
 OPENSSL = "/usr/bin/openssl"
@@ -25,6 +26,8 @@ UNIT = re.compile(r"[A-Za-z0-9_][\w.@:-]*\.service", re.ASCII)
 INTERFACE = re.compile(r"[A-Za-z0-9_][\w.-]{0,14}", re.ASCII)
 PROFILE = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 REPAIRABLE_UNIT_STATES = {"enabled", "enabled-runtime", "static"}
+COMMAND_TIMEOUT = 20
+RENEWAL_TIMEOUT = 180
 LOG = logging.getLogger("rpt-advanced-watchdog")
 
 
@@ -41,10 +44,10 @@ class Host:
 
     def __init__(self, receipt=RECEIPT_PATH):
         self.receipt = receipt
-        self.deadline = time.monotonic() + 65
+        self.deadline = time.monotonic() + 65 + RENEWAL_TIMEOUT
 
-    def command(self, argv):
-        timeout = min(20, self.deadline - time.monotonic())
+    def command(self, argv, *, timeout=COMMAND_TIMEOUT):
+        timeout = min(timeout, self.deadline - time.monotonic())
         if timeout <= 0:
             return subprocess.CompletedProcess(argv, 124, "")
         try:
@@ -112,12 +115,15 @@ def fields(output):
 class Watchdog:
     """Apply the site's bounded recovery policy to current host observations."""
 
-    def __init__(self, settings, state, host, now, *, repair=True):
+    def __init__(
+        self, settings, state, host, now, *, repair=True, save_state=lambda: None
+    ):
         self.settings = settings
         self.state = state
         self.host = host
         self.now = now
         self.repair = repair
+        self.save_state = save_state
         self.samples = settings.get("failure_samples", 2)
         self.cooldown = settings.get("cooldown_seconds", 300)
         self.failures = state.setdefault("failures", {})
@@ -135,8 +141,8 @@ class Watchdog:
         previous = self.attempts.get(key, -self.cooldown)
         return self.repair and self.now - previous >= self.cooldown
 
-    def effect(self, label, argv):
-        result = self.host.command(argv)
+    def effect(self, label, argv, *, timeout=COMMAND_TIMEOUT):
+        result = self.host.command(argv, timeout=timeout)
         if result.returncode:
             LOG.warning("%s failed (exit %s)", label, result.returncode)
         else:
@@ -220,7 +226,7 @@ class Watchdog:
                     "show",
                     (
                         "--property=LoadState,ActiveState,UnitFileState,"
-                        "Result,ExecMainStartTimestampMonotonic"
+                        "Result,ExecMainStartTimestampMonotonic,ExecMainCode,ExecMainStatus"
                     ),
                     unit,
                 ]
@@ -245,14 +251,24 @@ class Watchdog:
                 before = self.state.get("controller_start")
                 startup_failed = (
                     "disk" in self.settings
+                    and known
                     and selected
                     and active == "failed"
                     and status.get("Result") not in (None, "success")
                     and before is not None
                     and started > before
                 )
-                if startup_failed and self.disk_reboot():
-                    return
+                if startup_failed:
+                    code = status.get("ExecMainCode")
+                    exit_status = status.get("ExecMainStatus", "")
+                    # systemd reserves exit statuses 200 and above for execution setup.
+                    controller_failed = code in {"2", "3"} or (
+                        code == "1"
+                        and exit_status.isdecimal()
+                        and 0 < int(exit_status) < 200
+                    )
+                    if controller_failed and self.disk_reboot():
+                        return
             failed = (
                 known
                 and selected
@@ -353,6 +369,11 @@ class Watchdog:
         radio = self.host.command([NMCLI, "-t", "-f", "WIFI-HW,WIFI", "radio"])
         if radio.returncode or radio.stdout.strip() != "enabled:enabled":
             return
+        device_status = self.host.command(
+            [NMCLI, "-g", "GENERAL.AUTOCONNECT", "device", "show", name]
+        )
+        if device_status.returncode or device_status.stdout.strip() != "yes":
+            return
         profile_status = self.host.command(
             [
                 NMCLI,
@@ -372,10 +393,9 @@ class Watchdog:
             return
         self.attempts[key] = self.now
         if policy.get("cycle", False):
-            self.effect(
-                f"Disconnect {name}",
-                [NMCLI, "--wait", "12", "device", "disconnect", name],
-            )
+            link = [IP, "link", "set", "dev", name]
+            self.effect(f"Bring down {name}", [*link, "down"])
+            self.effect(f"Bring up {name}", [*link, "up"])
         self.effect(
             f"Reconnect {name}",
             [
@@ -417,13 +437,14 @@ class Watchdog:
             if now.stdout.strip() != "Certificate will expire" or not hook:
                 return
             self.attempts[key] = self.now
+            pending[key] = True
+            self.save_state()
             if (
-                not self.effect(f"Renew {name}", hook)
+                not self.effect(f"Renew {name}", hook, timeout=RENEWAL_TIMEOUT)
                 or self.host.command(inspect).returncode
             ):
                 LOG.warning("Certificate %s did not renew successfully", name)
                 return
-            pending[key] = True
         elif not pending.get(key):
             return
         else:
@@ -539,13 +560,22 @@ def main():
         settings = checked_json(args.config)
         validate(settings)
         state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        Watchdog(
-            settings, state, Host(), time.monotonic(), repair=not args.check_only
-        ).check()
-        if not args.check_only:
+
+        def save_state():
             temporary = path.with_suffix(".new")
             temporary.write_text(json.dumps(state), encoding="utf-8")
             temporary.replace(path)
+
+        Watchdog(
+            settings,
+            state,
+            Host(),
+            time.monotonic(),
+            repair=not args.check_only,
+            save_state=save_state,
+        ).check()
+        if not args.check_only:
+            save_state()
         return 0
     except (KeyError, OSError, TypeError, ValueError):
         LOG.error("Watchdog could not read its configuration or runtime state")

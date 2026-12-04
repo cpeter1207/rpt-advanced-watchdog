@@ -38,13 +38,14 @@ liveness checks.
 ## Wi-Fi and storage
 
 Wi-Fi recovery is on in the shipped configuration once the timer is enabled.
-Set `wifi.device` to select a particular interface and `wifi.profile` to give its saved NetworkManager
-connection UUID. If omitted, discovery requires a single Wi-Fi interface and
-uses the profile previously observed on that interface during this boot.
-The watchdog honors NetworkManager's radio and profile autoconnect settings.
-After confirmed disconnection it cycles only the selected interface and reactivates
-the saved profile. Set `wifi.recover` to false to observe without reconnecting, or
-`wifi.cycle` to false to reconnect without explicitly disconnecting first.
+Set `wifi.device` to select an interface and `wifi.profile` to give its saved
+NetworkManager connection UUID. If omitted, discovery requires a single Wi-Fi
+interface and uses the profile previously observed on that interface during
+this boot. The watchdog honors NetworkManager's radio, device autoconnect,
+and profile autoconnect settings. After confirmed disconnection it brings the
+selected interface down and back up, then reactivates the saved profile. Set
+`wifi.recover` to false to observe without reconnecting, or `wifi.cycle` to
+false to reactivate the profile without cycling the interface.
 
 The disk policy checks available bytes and inodes. On sustained pressure the
 watchdog rotates and vacuums archived local system journal files and can clean
@@ -67,16 +68,19 @@ Add an entry to `certificates` for each configured TLS endpoint. Specify
 `name`, the absolute PEM bundle `path`, and optionally `renew_before_days`.
 The default warning window is 30 days. To enable renewal, set an absolute
 `renew_command` argument array for the site's certifying authority, such as a
-Certbot renewal command for an existing lineage. Renewal hooks must stage and
-publish their own certificate files safely and return an error on failure.
+Certbot renewal command for an existing lineage. Each renewal command has up
+to three minutes within the pass budget. Renewal hooks must stage and publish
+their own certificate files safely and return an error on failure.
 The watchdog verifies the refreshed certificate's lifetime and chain before
 running an optional `validate_command` and reloading the configured
 `reload_unit`. Specify `hostname`, `ip_address`, and `ca_file` as appropriate
 for identity and private-CA verification. For nginx, set the validation command
 to the configuration check for the exact nginx unit being monitored.
-If validation or reload fails, the watchdog retries those steps after its
-cooldown using the renewed certificate. During disk pressure only the
-certificate check runs. Renewal and reload wait for free space to recover.
+The watchdog records pending certificate reloads before renewal starts. It
+retries verification, validation and reload after the cooldown if a pass is
+interrupted after publication or any of those steps fail. During disk pressure
+only the certificate check runs. Renewal and reload wait for free space to
+recover.
 
 The SD image's initial enrollment discards its CA signing key. Renew its
 certificates through a configured private issuer or a coordinated replacement
