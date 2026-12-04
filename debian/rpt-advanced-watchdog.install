@@ -1,0 +1,2 @@
+watchdog.py usr/libexec/rpt-advanced-watchdog/
+config/watchdog.json etc/rpt-advanced-watchdog/

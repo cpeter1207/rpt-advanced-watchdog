@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: Native Debian packages
+
+on:
+  workflow_call:
+    inputs:
+      full-check:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Debian 13 ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: debian:13-slim
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Install native build and package verification tools
+        run: |
+          apt-get -q update
+          apt-get -q install -y --no-install-recommends build-essential ca-certificates debhelper git python3 python3-coverage systemd
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify native test cases and required coverage
+        if: inputs.full-check
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if [ "$ARCH" = amd64 ]; then
+            make coverage
+          else
+            make test
+          fi
+      - name: Build and verify installation
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(dpkg --print-architecture)" = "$ARCH"
+          dpkg-buildpackage -us -uc -b
+          mkdir -p dist
+          mv ../rpt-advanced-watchdog_*_all.deb dist/
+          deb="$(find dist -maxdepth 1 -name '*.deb' -print)"
+          test "$(dpkg-deb -f "$deb" Package)" = rpt-advanced-watchdog
+          test "$(dpkg-deb -f "$deb" Architecture)" = all
+          apt-get -q install -y --no-install-recommends "./$deb"
+          systemd-analyze verify rpt-advanced-watchdog.service rpt-advanced-watchdog.timer
+          test "$(systemctl is-enabled rpt-advanced-watchdog.timer || true)" = disabled
+          python3 -I /usr/libexec/rpt-advanced-watchdog/watchdog.py --check-only
+      - uses: actions/upload-artifact@v7
+        with:
+          name: watchdog-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  compare:
+    name: Verify architecture-independent package
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: watchdog-*
+          path: input
+      - name: Compare the native builds
+        run: cmp input/watchdog-amd64/*.deb input/watchdog-arm64/*.deb
+
+  systemd-smoke:
+    name: Verify recovery with a running systemd
+    if: inputs.full-check
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: watchdog-amd64
+          path: input
+      - run: sudo bash tests/systemd-smoke.sh input/*.deb

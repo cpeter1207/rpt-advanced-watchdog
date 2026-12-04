@@ -1,0 +1,18 @@
+{
+  "controller": "rpt-advanced.service",
+  "services": [
+    {"unit": "rpt-advanced.service"},
+    {"unit": "nginx.service"},
+    {"unit": "rpt-advanced-accounts.service"}
+  ],
+  "failure_samples": 2,
+  "cooldown_seconds": 300,
+  "disk": {
+    "minimum_free_bytes": 268435456,
+    "minimum_free_inodes": 128,
+    "cleanup": true,
+    "reboot_after_failed_start": true
+  },
+  "wifi": {"recover": true, "cycle": true},
+  "certificates": []
+}
