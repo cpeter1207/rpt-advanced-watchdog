@@ -13,6 +13,6 @@
     "cleanup": true,
     "reboot_after_failed_start": true
   },
-  "wifi": {},
+  "wifi": {"recover": true, "cycle": true},
   "certificates": []
 }

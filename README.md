@@ -37,13 +37,14 @@ liveness checks.
 
 ## Wi-Fi and storage
 
-Set `wifi.recover` to true to enable Wi-Fi repair. Set `wifi.device` to select a
-particular interface and `wifi.profile` to give its saved NetworkManager
+Wi-Fi recovery is on in the shipped configuration once the timer is enabled.
+Set `wifi.device` to select a particular interface and `wifi.profile` to give its saved NetworkManager
 connection UUID. If omitted, discovery requires a single Wi-Fi interface and
 uses the profile previously observed on that interface during this boot.
 The watchdog honors NetworkManager's radio and profile autoconnect settings.
-After confirmed disconnection it reactivates the saved profile. Set
-`wifi.cycle` to true if your device needs a disconnect before reactivation.
+After confirmed disconnection it cycles only the selected interface and reactivates
+the saved profile. Set `wifi.recover` to false to observe without reconnecting, or
+`wifi.cycle` to false to reconnect without explicitly disconnecting first.
 
 The disk policy checks available bytes and inodes. On sustained pressure the
 watchdog rotates and vacuums archived local system journal files and can clean
