@@ -35,7 +35,15 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           version="$(dpkg-deb -f release/*.deb Version)"
           upstream="${version%%-*}"
-          test "$GITHUB_REF_NAME" = "v${upstream/~/-}"
+          expected="v${upstream/\~/-}"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            printf 'Expected tag %s for Debian version %s\n' "$expected" "$version" >&2
+            exit 1
+          fi
+          release_flags=()
+          if [[ "$expected" == *-* ]]; then
+            release_flags+=(--prerelease)
+          fi
           name="rpt-advanced-watchdog-${GITHUB_REF_NAME#v}"
           git archive --output="release/$name.tar.gz" --prefix="$name/" HEAD
           (
@@ -43,4 +51,4 @@ jobs:
             sha256sum ./*.deb ./*.tar.gz > SHA256SUMS
             sha256sum -c SHA256SUMS
           )
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes release/*
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${release_flags[@]}" release/*
