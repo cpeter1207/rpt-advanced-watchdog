@@ -10,6 +10,12 @@ config=/etc/rpt-advanced-watchdog/watchdog.json
 [[ ! -e "$config" && ! -e "$path" ]]
 
 cleanup() {
+  status=$?
+  if (( status != 0 )); then
+    systemctl show -p ActiveState -p Result -p ExecMainStartTimestampMonotonic \
+      "$unit" "$keep_disabled" rpt-advanced-watchdog.service || true
+    journalctl -b --no-pager -n 60 -u "$unit" -u rpt-advanced-watchdog.service || true
+  fi
   systemctl disable --now "$unit" >/dev/null 2>&1 || true
   systemctl stop "$keep_disabled" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$unit" "/etc/systemd/system/$keep_disabled" "$path/allow-start"
@@ -53,11 +59,17 @@ cat >"$config" <<JSON
 JSON
 systemctl daemon-reload
 systemctl enable "$unit"
-if systemctl start "$unit" || systemctl start "$unit"; then
+if systemctl start "$unit"; then
   exit 1
 fi
-test "$(systemctl show --value -p Result "$unit")" = start-limit-hit
+failed_start=$(systemctl show --value -p ExecMainStartTimestampMonotonic "$unit")
+test "$failed_start" -gt 0
 touch "$path/allow-start"
+if systemctl start "$unit"; then
+  exit 1
+fi
+test "$(systemctl show --value -p ExecMainStartTimestampMonotonic "$unit")" = "$failed_start"
+test "$(systemctl show --value -p ActiveState "$unit")" = failed
 systemctl start rpt-advanced-watchdog.service
 test "$(systemctl show --value -p ActiveState "$unit")" = failed
 systemctl start rpt-advanced-watchdog.service

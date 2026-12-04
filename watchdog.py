@@ -285,12 +285,9 @@ class Watchdog:
             if not (confirmed and disk_ready and self.may_repair(unit)):
                 continue
             self.attempts[unit] = self.now
-            if (
-                active == "failed"
-                and status.get("Result") == "start-limit-hit"
-                and not self.effect(
-                    f"Clear {unit} start limit", [SYSTEMCTL, "reset-failed", unit]
-                )
+            # systemd may retain the original failure result after hitting its start limit.
+            if active == "failed" and not self.effect(
+                f"Clear {unit} start limit", [SYSTEMCTL, "reset-failed", unit]
             ):
                 continue
             if controller and active == "failed" and self.state.get("disk_cleanup"):

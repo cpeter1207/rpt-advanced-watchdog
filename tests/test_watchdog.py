@@ -110,7 +110,8 @@ class WatchdogTests(unittest.TestCase):
 
     def test_recovery_clears_start_limit_at_most_once_per_cooldown(self):
         f = Fixture()
-        f.units[CONTROLLER] = unit("failed", result="start-limit-hit")
+        # systemd can retain the first exit result even after refusing another start.
+        f.units[CONTROLLER] = unit("failed", result="exit-code")
         reset = (watchdog.SYSTEMCTL, "reset-failed", CONTROLLER)
         f.responses[reset] = (1, "")
         f.check()

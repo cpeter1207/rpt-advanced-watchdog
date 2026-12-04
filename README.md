@@ -24,8 +24,8 @@ The watchdog respects inactive services and skips disabled, masked and absent
 units. It lets systemd complete an active restart first and observes a failure
 twice before recovering a service. Recovery attempts have a five-minute
 cooldown by default.
-If systemd reports that its start rate limit was reached, one recovery attempt
-clears that limit for the selected failed unit before starting it.
+When recovering a confirmed failed unit, the watchdog clears the selected
+unit's systemd start rate limit before starting it.
 
 An optional per-service `health_command` is a JSON array containing an absolute
 executable and its arguments. Exit 0 means healthy, exit 1 means the service is
