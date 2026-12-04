@@ -26,21 +26,53 @@ jobs:
         with:
           name: watchdog-amd64
           path: release
-      - name: Verify the release inputs and publish packages with source
+      - name: Verify and normalize the release inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          packages=(release/*.deb)
+          version="$(dpkg-deb -f "${packages[0]}" Version)"
+          upstream="${version%%-*}"
+          expected="v${upstream/\~/-}"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            printf 'Expected tag %s for Debian version %s\n' "$expected" "$version" >&2
+            exit 1
+          fi
+          package="${packages[0]//\~/.}"
+          if [[ "$package" != "${packages[0]}" ]]; then
+            mv -- "${packages[0]}" "$package"
+          fi
+          name="rpt-advanced-watchdog-${GITHUB_REF_NAME#v}"
+          git archive --output="release/$name.tar.gz" --prefix="$name/" HEAD
+      - name: Prepare the SD image release manifest
+        id: image-manifest
+        uses: cpeter1207/rpt_advanced-workflows/.github/actions/image-release-manifest@main
+        with:
+          asset-directory: release
+          repository: ${{ github.repository }}
+          tag: ${{ github.ref_name }}
+      - name: Publish the package and corresponding source
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor HEAD origin/main
-          version="$(dpkg-deb -f release/*.deb Version)"
-          upstream="${version%%-*}"
-          test "$GITHUB_REF_NAME" = "v${upstream/~/-}"
-          name="rpt-advanced-watchdog-${GITHUB_REF_NAME#v}"
-          git archive --output="release/$name.tar.gz" --prefix="$name/" HEAD
           (
             cd release
-            sha256sum ./*.deb ./*.tar.gz > SHA256SUMS
+            sha256sum ./*.deb ./*.tar.gz release-manifest.json > SHA256SUMS
             sha256sum -c SHA256SUMS
           )
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes release/*
+          release_flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${release_flags[@]}" release/*
+      - name: Notify the SD image builder
+        continue-on-error: true
+        uses: cpeter1207/rpt_advanced-workflows/.github/actions/dispatch-image-release@main
+        with:
+          repository: ${{ github.repository }}
+          tag: ${{ github.ref_name }}
+          manifest-sha256: ${{ steps.image-manifest.outputs.manifest-sha256 }}
+          token: ${{ secrets.IMAGE_BUILD_DISPATCH_TOKEN }}
