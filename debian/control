@@ -1,0 +1,16 @@
+Source: rpt-advanced-watchdog
+Section: hamradio
+Priority: optional
+Maintainer: Chris Peterson <cpeter1207@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), python3
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: rpt-advanced-watchdog
+Architecture: all
+Depends: ${misc:Depends}, python3, systemd, openssl
+Suggests: network-manager, nginx, rpt-advanced-cli
+Description: system watchdog for RPT Advanced installations
+ Periodically checks configured services, wireless connectivity, persistent
+ disk space and certificate expiry. An administrator enables the timer
+ after selecting the site's recovery policy.

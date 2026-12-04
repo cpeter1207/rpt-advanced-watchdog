@@ -1,0 +1,24 @@
+[Unit]
+Description=Check RPT Advanced host and service health
+ConditionPathExists=/etc/rpt-advanced-watchdog/watchdog.json
+ConditionPathExists=!/run/rpt-advanced-watchdog/paused
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/libexec/rpt-advanced-watchdog/watchdog.py
+TimeoutStartSec=75s
+UMask=0077
+RuntimeDirectory=rpt-advanced-watchdog
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=rpt-advanced-watchdog
+StateDirectoryMode=0700
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+ReadWritePaths=-/var/log/journal -/var/cache/apt/archives -/etc/letsencrypt
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
