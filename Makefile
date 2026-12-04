@@ -1,6 +1,10 @@
 PYTHON ?= python3
 VERSION ?= 0.1.0-alpha1
 DIST := rpt-advanced-watchdog-$(VERSION)
+DIST_FILES := Makefile watchdog.py README.md COPYING config/watchdog.json tests/test_watchdog.py \
+	debian/changelog debian/control debian/copyright debian/rules debian/source/format \
+	debian/rpt-advanced-watchdog.docs debian/rpt-advanced-watchdog.install \
+	debian/rpt-advanced-watchdog.service debian/rpt-advanced-watchdog.timer
 
 .PHONY: all lint test check coverage dist clean
 all:
@@ -24,7 +28,7 @@ dist:
 	mkdir -p build
 	tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
 		--transform='s,^,$(DIST)/,' \
-		-czf build/$(DIST).tar.gz Makefile watchdog.py README.md COPYING config debian tests
+		-czf build/$(DIST).tar.gz $(DIST_FILES)
 
 clean:
 	rm -rf build .coverage
