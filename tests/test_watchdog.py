@@ -86,6 +86,24 @@ class Fixture:
 
 
 class WatchdogTests(unittest.TestCase):
+    def test_appliance_listener_obeys_opt_in_recovery(self):
+        config = Path(__file__).resolve().parents[1] / "config/watchdog.json"
+        services = json.loads(config.read_text())["services"]
+        name = "rpt-advanced-management.service"
+        self.assertIn({"unit": name}, services)
+        for state, enabled, recovered in (
+            ("failed", "enabled", True),
+            ("inactive", "enabled", False),
+            ("failed", "masked", False),
+            ("failed", "disabled", False),
+        ):
+            f = Fixture()
+            f.settings["services"] = [{"unit": name}]
+            f.units[name] = unit(state, enabled, result="exit-code")
+            f.check()
+            f.check()
+            self.assertEqual(bool(f.actions("/usr/bin/systemctl", "start")), recovered)
+
     def test_waits_for_failure_confirmation_and_respects_an_intentional_stop(self):
         f = Fixture()
         f.units[CONTROLLER] = unit("failed", result="exit-code")

@@ -10,7 +10,8 @@ system journal.
 1. Edit the root-owned configuration at
    `/etc/rpt-advanced-watchdog/watchdog.json`. Select the controller and service
    units actually in use. The shipped configuration selects
-   `rpt-advanced.service`, `rpt-advanced-accounts.service`, and `nginx.service`.
+   `rpt-advanced.service`, `rpt-advanced-management.service`,
+   `rpt-advanced-accounts.service`, and `nginx.service`.
    Trial installations must explicitly select their own unit names.
 2. Run an observation pass with
    `sudo python3 -I /usr/libexec/rpt-advanced-watchdog/watchdog.py --check-only`.
@@ -18,8 +19,8 @@ system journal.
    `sudo systemctl enable --now rpt-advanced-watchdog.timer`. View findings with
    `journalctl -u rpt-advanced-watchdog.service`.
 
-The package leaves the timer disabled on install. For maintenance, stop the
-timer or create `/run/rpt-advanced-watchdog/paused` and remove it when finished.
+The package leaves both timers disabled on install. For maintenance, stop the
+timers or create `/run/rpt-advanced-watchdog/paused` and remove it when finished.
 The watchdog respects inactive services and skips disabled, masked and absent
 units. It lets systemd complete an active restart first and observes a failure
 twice before recovering a service. Recovery attempts have a five-minute
@@ -82,10 +83,7 @@ interrupted after publication or any of those steps fail. During disk pressure
 only the certificate check runs. Renewal and reload wait for free space to
 recover.
 
-The SD image's initial enrollment discards its CA signing key. Renew its
-certificates through a configured private issuer or a coordinated replacement
-of the trust chain. Browser, intermediary, and controller mTLS credentials
-have separate owners. A trial controller provisioned with pinned mTLS leaf
+For a standalone installation, a trial controller provisioned with pinned mTLS leaf
 certificates needs coordinated peer pin and systemd credential updates when
 those certificates change. Set `purpose` to `sslclient` for a proxy client
 certificate. Its renewal hook owns the coordinated pin update and any
@@ -93,9 +91,38 @@ controller restart during idle time. The service sandbox permits writes to
 an existing `/etc/letsencrypt` directory. A site that uses other certificate
 paths must grant its configured renewal hook access through a systemd drop-in.
 
+### SD appliance certificates
+
+During first boot, the image writes a validated hostname to
+`/etc/rpt_advanced/image-identity.json` and runs
+`/usr/bin/python3 -I /usr/libexec/rpt-advanced-watchdog/pki.py bootstrap`
+before enabling the listeners. Bootstrap retains the appliance CA, its
+root-only signing key and the controller store keys. On a replacement card
+with a staged store recovery, the image installs the recovered keys. An
+existing appliance with a missing or mismatched signer requires explicit
+reenrollment through its designated CA. Keep the signing key private.
+Only `/etc/rpt_advanced/appliance-ca.pem` is intended for browser trust.
+
+The image enables `rpt-advanced-watchdog-renew.timer` and removes the image
+renewal timer during migration. Older images keep their current policy until
+that migration. Do not configure a second renewal hook for these certificates.
+The daily check renews the 120-day issuer and leaves after 90 days. It shares
+the management worker lock and defers to a pending restore. Allow a brief
+interruption of active controller and management sessions during renewal.
+
+The helper checks nginx and staged credentials, then atomically selects
+`/etc/rpt_advanced/image-credentials/active`. The controller and management
+listener receive updated credentials on restart, and nginx reloads the
+matching client certificates. The helper verifies new TLS handshakes before
+retiring the old generation. Failed activation restores the old generation.
+The next renewal check resumes an interrupted switch or rollback using
+`image-credentials/rotation.json`. Leave that journal in place.
+Inspect `journalctl -u rpt-advanced-watchdog-renew.service` for the result.
+
 ## Validation
 
-Run `make test` for the isolated fault and recovery tests, `make lint` with Ruff,
+Run `make test` with Python and OpenSSL for the isolated fault and recovery
+tests, `make lint` with Ruff and ShellCheck,
 and `make coverage` with coverage.py to require complete production coverage.
 Build the Debian package with `dpkg-buildpackage -us -uc -b` and the source
 archive with `make dist`.

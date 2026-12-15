@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Renew RPT Advanced appliance TLS certificates when due
+After=rpt-advanced-image-provision.service rpt-advanced.service rpt-advanced-management.service nginx.service
+ConditionPathExists=/etc/rpt_advanced/image-provisioned
+ConditionPathExists=/etc/rpt-advanced-management/enabled
+ConditionPathExists=!/run/rpt-advanced-watchdog/paused
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/libexec/rpt-advanced-watchdog/pki.py renew
+UMask=0077
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
