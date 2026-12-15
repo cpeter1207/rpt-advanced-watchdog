@@ -29,7 +29,7 @@ jobs:
       - name: Install native build and package verification tools
         run: |
           apt-get -q update
-          apt-get -q install -y --no-install-recommends build-essential ca-certificates debhelper git python3 python3-coverage systemd
+          apt-get -q install -y --no-install-recommends build-essential ca-certificates debhelper git openssl python3 python3-coverage systemd
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -55,8 +55,11 @@ jobs:
           test "$(dpkg-deb -f "$deb" Package)" = rpt-advanced-watchdog
           test "$(dpkg-deb -f "$deb" Architecture)" = all
           apt-get -q install -y --no-install-recommends "./$deb"
-          systemd-analyze verify rpt-advanced-watchdog.service rpt-advanced-watchdog.timer
+          systemd-analyze verify rpt-advanced-watchdog.service rpt-advanced-watchdog.timer rpt-advanced-watchdog-renew.service rpt-advanced-watchdog-renew.timer
           test "$(systemctl is-enabled rpt-advanced-watchdog.timer || true)" = disabled
+          test "$(systemctl is-enabled rpt-advanced-watchdog-renew.timer || true)" = disabled
+          test -f /usr/libexec/rpt-advanced-watchdog/pki.py
+          test ! -e /etc/rpt_advanced/image-credentials
           python3 -I /usr/libexec/rpt-advanced-watchdog/watchdog.py --check-only
       - uses: actions/upload-artifact@v7
         with:

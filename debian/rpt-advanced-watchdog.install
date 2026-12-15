@@ -1,2 +1,5 @@
 watchdog.py usr/libexec/rpt-advanced-watchdog/
+pki.py usr/libexec/rpt-advanced-watchdog/
+debian/rpt-advanced-watchdog-renew.service usr/lib/systemd/system/
+debian/rpt-advanced-watchdog-renew.timer usr/lib/systemd/system/
 config/watchdog.json etc/rpt-advanced-watchdog/

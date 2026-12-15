@@ -27,6 +27,8 @@ trap cleanup EXIT
 apt-get -q install -y --no-install-recommends "$PWD/$1"
 test "$(stat -c '%a %u %g' /var/lib/rpt-advanced-watchdog)" = '700 0 0'
 test "$(systemctl is-enabled rpt-advanced-watchdog.timer || true)" = disabled
+test "$(systemctl is-enabled rpt-advanced-watchdog-renew.timer || true)" = disabled
+test ! -e /etc/rpt_advanced/image-credentials
 cat >"/etc/systemd/system/$unit" <<'UNIT'
 [Unit]
 Description=Watchdog start-limit recovery test
