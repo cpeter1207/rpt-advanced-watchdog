@@ -1,3 +1,10 @@
+rpt-advanced-watchdog (0.1.0~alpha3-1) unstable; urgency=medium
+
+  * Rotate the active controller HTTPS listener and publish station client
+    certificate pins for images with a separate API service.
+
+ -- Codex <codex@users.noreply.github.com>  Wed, 16 Dec 2026 01:26:00 +0000
+
 rpt-advanced-watchdog (0.1.0~alpha2-1) unstable; urgency=medium
 
   * Own appliance certificate bootstrap and coordinated renewal.

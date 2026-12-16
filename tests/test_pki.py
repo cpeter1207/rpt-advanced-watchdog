@@ -2,6 +2,7 @@
 """Appliance PKI tests moved from scripts/test-image.py."""
 
 import fcntl
+import hashlib
 import json
 import os
 import runpy
@@ -434,8 +435,75 @@ class Appliance(unittest.TestCase):
             {a.args[0] for a in self.probes.call_args_list}, {443, 8443, 8445}
         )
 
+    def assert_station_pins(self):
+        pins = self.cfg / "api-client-pins.json"
+        self.assertEqual(pins.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(
+            json.loads(pins.read_text()),
+            {
+                leaf: list(
+                    hashlib.sha256((self.active / f"{leaf}.der").read_bytes()).digest()
+                )
+                for leaf in ("probe-leaf", "proxy-leaf", "operator-leaf")
+            },
+        )
+
+    def test_api_rotation_updates_exact_client_pins_and_leaves_the_station_running(
+        self,
+    ):
+        (self.cfg / "external-api").touch()
+        self.provisioned()
+        self.assert_station_pins()
+        api = "rpt-advanced-api.service"
+        self.states[api] = "active"
+        self.states.pop(provision.CONTROLLER)
+        provision.main(["renew", "--force"])
+        self.assertNotEqual(self.active.resolve(), self.original)
+        self.assert_station_pins()
+        self.assertIn(("systemctl", "try-restart", api), self.commands)
+        self.assertEqual([c.args[0] for c in self.probes.call_args_list].count(8443), 3)
+
+        self.commands.clear()
+        self.states[api] = "inactive"
+        provision.main(["renew", "--force"])
+        self.assert_station_pins()
+        self.assertNotIn(("systemctl", "try-restart", api), self.commands)
+
+    def test_api_rollback_restores_the_station_pins_without_restarting_the_station(
+        self,
+    ):
+        (self.cfg / "external-api").touch()
+        self.provisioned()
+        self.states.pop(provision.CONTROLLER)
+        self.states["rpt-advanced-api.service"] = "active"
+        self.reload_error = OSError("proxy refused the candidate")
+        with self.assertRaises(OSError):
+            provision.main(["renew", "--force"])
+        self.assertEqual(self.active.resolve(), self.original)
+        self.assert_station_pins()
+        self.assertFalse(self.journal.exists())
+
+    def test_interrupted_api_renewal_requires_the_original_listener_owner(self):
+        marker = self.cfg / "external-api"
+        marker.touch()
+        self.provisioned()
+        self.states["rpt-advanced-api.service"] = "active"
+        self.reload_error = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            provision.main(["renew", "--force"])
+        marker.unlink()
+        self.commands.clear()
+        with self.assertRaisesRegex(ValueError, "listener owner"):
+            provision.main(["renew"])
+        self.assertEqual(self.commands, [])
+        marker.touch()
+        provision.main(["renew"])
+        self.assert_station_pins()
+        self.assertFalse(self.journal.exists())
+
     def test_inactive_or_masked_services_are_left_alone(self):
         self.provisioned()
+        self.assertFalse((self.cfg / "api-client-pins.json").exists())
         self.states[provision.CONTROLLER] = "inactive"
         self.enabled_states[provision.MANAGEMENT] = "masked"
         provision.main(["renew", "--force"])

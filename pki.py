@@ -3,6 +3,7 @@
 """Bootstrap and rotate the SD appliance's private TLS generation."""
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -26,6 +27,7 @@ ENABLED = Path("/etc/rpt-advanced-management/enabled")
 STORE_KEY = "rpt-advanced.aead.image-key-1"
 APPLIANCE = "management.rpt-advanced.invalid"
 CONTROLLER = "rpt-advanced.service"
+API = "rpt-advanced-api.service"
 MANAGEMENT = "rpt-advanced-management.service"
 PROXY = "nginx.service"
 LEAVES = (
@@ -443,12 +445,32 @@ def confirm(*endpoint):
     handshake(*endpoint)
 
 
+def api_owner():
+    return API if (CONFIG / "external-api").is_file() else CONTROLLER
+
+
+def publish_pins():
+    """Publish only public leaf hashes. The trust anchor stays with the station."""
+    if api_owner() == API:
+        active = CREDENTIALS / "active"
+        put_json(
+            CONFIG / "api-client-pins.json",
+            {
+                name: list(
+                    hashlib.sha256((active / f"{name}.der").read_bytes()).digest()
+                )
+                for name in ("operator-leaf", "proxy-leaf", "probe-leaf")
+            },
+            mode=0o644,
+        )
+
+
 def activation(host, record):
     """Keep stopped, masked and disabled units in the operator's chosen state."""
     run("nginx", "-t")
     for unit, endpoints in (
         (
-            CONTROLLER,
+            record.get("api_owner", CONTROLLER),
             [
                 (8443, "localhost", "server-leaf", client)
                 for client in ("probe-leaf", "operator-leaf", "proxy-leaf")
@@ -502,11 +524,14 @@ def resume(host, record):
     ):
         raise ValueError("Invalid rotation journal.")
     previous, candidate = (CREDENTIALS / name for name in names)
+    if record.get("api_owner", CONTROLLER) != api_owner():
+        raise ValueError("Restore the original listener owner before resuming renewal.")
     rollback = record.get("rollback", False)
     selected, obsolete = (previous, candidate) if rollback else (candidate, previous)
     if not record.get("confirmed"):
         switch_generation(selected)
         try:
+            publish_pins()
             activation(host, record)
         except (OSError, subprocess.SubprocessError):
             if not rollback:
@@ -540,7 +565,11 @@ def renew_certificates(force=False):
             active = (CREDENTIALS / "active").readlink()
             run("nginx", "-t")
             candidate = stage_certificates(host)
-            record = {"previous": str(active), "candidate": candidate.name}
+            record = {
+                "previous": str(active),
+                "candidate": candidate.name,
+                "api_owner": api_owner(),
+            }
             put_json(journal, record)
             resume(host, record)
 
@@ -549,6 +578,7 @@ def main(argv):
     os.umask(0o077)
     if argv == ["bootstrap"]:
         make_certificates(hostname())
+        publish_pins()
         install_profiles()
     elif argv in (["renew"], ["renew", "--force"]):
         if (CONFIG / "image-provisioned").is_file() and ENABLED.is_file():

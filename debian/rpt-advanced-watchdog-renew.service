@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 [Unit]
 Description=Renew RPT Advanced appliance TLS certificates when due
-After=rpt-advanced-image-provision.service rpt-advanced.service rpt-advanced-management.service nginx.service
+After=rpt-advanced-image-provision.service rpt-advanced.service rpt-advanced-api.service rpt-advanced-management.service nginx.service
 ConditionPathExists=/etc/rpt_advanced/image-provisioned
 ConditionPathExists=/etc/rpt-advanced-management/enabled
 ConditionPathExists=!/run/rpt-advanced-watchdog/paused
