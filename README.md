@@ -111,13 +111,21 @@ the management worker lock and defers to a pending restore. Allow a brief
 interruption of active controller and management sessions during renewal.
 
 The helper checks nginx and staged credentials, then atomically selects
-`/etc/rpt_advanced/image-credentials/active`. The controller and management
-listener receive updated credentials on restart, and nginx reloads the
+`/etc/rpt_advanced/image-credentials/active`. The HTTPS listener and management
+service receive updated credentials on restart, and nginx reloads the
 matching client certificates. The helper verifies new TLS handshakes before
 retiring the old generation. Failed activation restores the old generation.
 The next renewal check resumes an interrupted switch or rollback using
 `image-credentials/rotation.json`. Leave that journal in place.
 Inspect `journalctl -u rpt-advanced-watchdog-renew.service` for the result.
+
+On an image provisioned with `/etc/rpt_advanced/external-api`, port 8443
+belongs to `rpt-advanced-api.service`. Renewal leaves the station running.
+Bootstrap, rotation and rollback atomically publish the three public SHA-256
+leaf fingerprints in `/etc/rpt_advanced/api-client-pins.json`. The station
+validates them against the client identities in its own profile and retains
+the original CA. Other images keep the embedded listener. Finish a pending
+rotation with the same listener owner before changing that selection.
 
 ## Validation
 

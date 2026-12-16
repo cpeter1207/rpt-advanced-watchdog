@@ -1,5 +1,5 @@
 PYTHON ?= python3
-VERSION ?= 0.1.0-alpha2
+VERSION ?= 0.1.0-alpha3
 DIST := rpt-advanced-watchdog-$(VERSION)
 DIST_FILES := Makefile watchdog.py pki.py README.md COPYING config/watchdog.json \
 	tests/systemd-smoke.sh tests/test_watchdog.py tests/test_pki.py \
