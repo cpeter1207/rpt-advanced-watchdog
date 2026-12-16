@@ -10,7 +10,7 @@ system journal.
 1. Edit the root-owned configuration at
    `/etc/rpt-advanced-watchdog/watchdog.json`. Select the controller and service
    units actually in use. The shipped configuration selects
-   `rpt-advanced.service`, `rpt-advanced-management.service`,
+   `rpt-advanced.service`, `rpt-advanced-api.service`, `rpt-advanced-management.service`,
    `rpt-advanced-accounts.service`, and `nginx.service`.
    Trial installations must explicitly select their own unit names.
 2. Run an observation pass with
@@ -93,6 +93,10 @@ paths must grant its configured renewal hook access through a systemd drop-in.
 
 ### SD appliance certificates
 
+Appliance renewal requires the separate API service. Install the matching API
+and controller release before enabling the renewal timer. The ordinary
+watchdog checks do not require the API to be installed.
+
 During first boot, the image writes a validated hostname to
 `/etc/rpt_advanced/image-identity.json` and runs
 `/usr/bin/python3 -I /usr/libexec/rpt-advanced-watchdog/pki.py bootstrap`
@@ -119,13 +123,17 @@ The next renewal check resumes an interrupted switch or rollback using
 `image-credentials/rotation.json`. Leave that journal in place.
 Inspect `journalctl -u rpt-advanced-watchdog-renew.service` for the result.
 
-On an image provisioned with `/etc/rpt_advanced/external-api`, port 8443
-belongs to `rpt-advanced-api.service`. Renewal leaves the station running.
+On the split-controller package cohort, port 8443 belongs to
+`rpt-advanced-api.service`. Renewal leaves the station running.
+Use watchdog alpha4 with controller alpha36 or later and API alpha2 or later.
+When downgrading the controller, reinstall the preceding watchdog and API
+packages with it; this package cannot rotate the old embedded listener.
 Bootstrap, rotation and rollback atomically publish the three public SHA-256
 leaf fingerprints in `/etc/rpt_advanced/api-client-pins.json`. The station
 validates them against the client identities in its own profile and retains
-the original CA. Other images keep the embedded listener. Finish a pending
-rotation with the same listener owner before changing that selection.
+the original CA. Finish a pending rotation using the previous package cohort
+before upgrading; this version will not resume a journal for another
+listener owner.
 
 ## Validation
 

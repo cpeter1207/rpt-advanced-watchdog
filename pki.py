@@ -26,7 +26,6 @@ JOBS = Path("/var/lib/rpt-advanced-management-jobs")
 ENABLED = Path("/etc/rpt-advanced-management/enabled")
 STORE_KEY = "rpt-advanced.aead.image-key-1"
 APPLIANCE = "management.rpt-advanced.invalid"
-CONTROLLER = "rpt-advanced.service"
 API = "rpt-advanced-api.service"
 MANAGEMENT = "rpt-advanced-management.service"
 PROXY = "nginx.service"
@@ -445,24 +444,17 @@ def confirm(*endpoint):
     handshake(*endpoint)
 
 
-def api_owner():
-    return API if (CONFIG / "external-api").is_file() else CONTROLLER
-
-
 def publish_pins():
     """Publish only public leaf hashes. The trust anchor stays with the station."""
-    if api_owner() == API:
-        active = CREDENTIALS / "active"
-        put_json(
-            CONFIG / "api-client-pins.json",
-            {
-                name: list(
-                    hashlib.sha256((active / f"{name}.der").read_bytes()).digest()
-                )
-                for name in ("operator-leaf", "proxy-leaf", "probe-leaf")
-            },
-            mode=0o644,
-        )
+    active = CREDENTIALS / "active"
+    put_json(
+        CONFIG / "api-client-pins.json",
+        {
+            name: list(hashlib.sha256((active / f"{name}.der").read_bytes()).digest())
+            for name in ("operator-leaf", "proxy-leaf", "probe-leaf")
+        },
+        mode=0o644,
+    )
 
 
 def activation(host, record):
@@ -470,7 +462,7 @@ def activation(host, record):
     run("nginx", "-t")
     for unit, endpoints in (
         (
-            record.get("api_owner", CONTROLLER),
+            API,
             [
                 (8443, "localhost", "server-leaf", client)
                 for client in ("probe-leaf", "operator-leaf", "proxy-leaf")
@@ -524,8 +516,10 @@ def resume(host, record):
     ):
         raise ValueError("Invalid rotation journal.")
     previous, candidate = (CREDENTIALS / name for name in names)
-    if record.get("api_owner", CONTROLLER) != api_owner():
-        raise ValueError("Restore the original listener owner before resuming renewal.")
+    if record.get("api_owner") != API:
+        raise ValueError(
+            "Finish renewal under the prior listener owner before upgrading."
+        )
     rollback = record.get("rollback", False)
     selected, obsolete = (previous, candidate) if rollback else (candidate, previous)
     if not record.get("confirmed"):
@@ -568,7 +562,7 @@ def renew_certificates(force=False):
             record = {
                 "previous": str(active),
                 "candidate": candidate.name,
-                "api_owner": api_owner(),
+                "api_owner": API,
             }
             put_json(journal, record)
             resume(host, record)
