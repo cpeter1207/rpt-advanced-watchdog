@@ -2,6 +2,7 @@
   "controller": "rpt-advanced.service",
   "services": [
     {"unit": "rpt-advanced.service"},
+    {"unit": "rpt-advanced-api.service"},
     {"unit": "rpt-advanced-management.service"},
     {"unit": "nginx.service"},
     {"unit": "rpt-advanced-accounts.service"}

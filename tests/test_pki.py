@@ -339,6 +339,7 @@ class Appliance(unittest.TestCase):
                     "previous": self.original.name,
                     "candidate": previous,
                     "confirmed": True,
+                    "api_owner": provision.API,
                 }
             )
         )
@@ -351,6 +352,7 @@ class Appliance(unittest.TestCase):
                     "previous": previous,
                     "candidate": self.original.name,
                     "confirmed": True,
+                    "api_owner": provision.API,
                 }
             )
         )
@@ -380,8 +382,7 @@ class Appliance(unittest.TestCase):
         self.original = self.active.resolve()
         self.commands = []
         self.states = {
-            u: "active"
-            for u in (provision.CONTROLLER, provision.MANAGEMENT, provision.PROXY)
+            u: "active" for u in (provision.API, provision.MANAGEMENT, provision.PROXY)
         }
         self.enabled_states = {}
         self.reload_error = None
@@ -429,7 +430,7 @@ class Appliance(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.commands.count(("nginx", "-t")), 2)
         self.assertIn(("systemctl", "try-restart", provision.MANAGEMENT), self.commands)
-        self.assertIn(("systemctl", "try-restart", provision.CONTROLLER), self.commands)
+        self.assertIn(("systemctl", "try-restart", provision.API), self.commands)
         self.assertIn(("systemctl", "reload", provision.PROXY), self.commands)
         self.assertEqual(
             {a.args[0] for a in self.probes.call_args_list}, {443, 8443, 8445}
@@ -451,12 +452,9 @@ class Appliance(unittest.TestCase):
     def test_api_rotation_updates_exact_client_pins_and_leaves_the_station_running(
         self,
     ):
-        (self.cfg / "external-api").touch()
         self.provisioned()
         self.assert_station_pins()
         api = "rpt-advanced-api.service"
-        self.states[api] = "active"
-        self.states.pop(provision.CONTROLLER)
         provision.main(["renew", "--force"])
         self.assertNotEqual(self.active.resolve(), self.original)
         self.assert_station_pins()
@@ -472,10 +470,7 @@ class Appliance(unittest.TestCase):
     def test_api_rollback_restores_the_station_pins_without_restarting_the_station(
         self,
     ):
-        (self.cfg / "external-api").touch()
         self.provisioned()
-        self.states.pop(provision.CONTROLLER)
-        self.states["rpt-advanced-api.service"] = "active"
         self.reload_error = OSError("proxy refused the candidate")
         with self.assertRaises(OSError):
             provision.main(["renew", "--force"])
@@ -483,33 +478,29 @@ class Appliance(unittest.TestCase):
         self.assert_station_pins()
         self.assertFalse(self.journal.exists())
 
-    def test_interrupted_api_renewal_requires_the_original_listener_owner(self):
-        marker = self.cfg / "external-api"
-        marker.touch()
+    def test_old_rotation_journal_does_not_change_credentials_on_new_owner(self):
         self.provisioned()
-        self.states["rpt-advanced-api.service"] = "active"
         self.reload_error = KeyboardInterrupt()
         with self.assertRaises(KeyboardInterrupt):
             provision.main(["renew", "--force"])
-        marker.unlink()
+        active = self.active.resolve()
+        record = json.loads(self.journal.read_text())
+        record["api_owner"] = "rpt-advanced.service"
+        self.journal.write_text(json.dumps(record))
         self.commands.clear()
         with self.assertRaisesRegex(ValueError, "listener owner"):
             provision.main(["renew"])
         self.assertEqual(self.commands, [])
-        marker.touch()
-        provision.main(["renew"])
-        self.assert_station_pins()
-        self.assertFalse(self.journal.exists())
+        self.assertEqual(self.active.resolve(), active)
+        self.assertTrue(self.journal.is_file())
 
     def test_inactive_or_masked_services_are_left_alone(self):
         self.provisioned()
-        self.assertFalse((self.cfg / "api-client-pins.json").exists())
-        self.states[provision.CONTROLLER] = "inactive"
+        self.assert_station_pins()
+        self.states[provision.API] = "inactive"
         self.enabled_states[provision.MANAGEMENT] = "masked"
         provision.main(["renew", "--force"])
-        self.assertNotIn(
-            ("systemctl", "try-restart", provision.CONTROLLER), self.commands
-        )
+        self.assertNotIn(("systemctl", "try-restart", provision.API), self.commands)
         self.assertNotIn(
             ("systemctl", "try-restart", provision.MANAGEMENT), self.commands
         )
@@ -547,12 +538,12 @@ class Appliance(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             provision.main(["renew", "--force"])
         self.states[provision.MANAGEMENT] = "failed"
-        self.states[provision.CONTROLLER] = "inactive"
+        self.states[provision.API] = "inactive"
         with self.assertRaises(OSError):
             provision.main(["renew"])
         self.assertEqual(self.active.resolve(), self.original)
         self.assertIn(("systemctl", "restart", provision.MANAGEMENT), self.commands)
-        self.assertNotIn(("systemctl", "restart", provision.CONTROLLER), self.commands)
+        self.assertNotIn(("systemctl", "restart", provision.API), self.commands)
         self.assertFalse(self.journal.exists())
 
     def test_interrupted_rollback_never_reinstalls_rejected_credentials(self):
